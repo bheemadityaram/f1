@@ -1,0 +1,336 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Racing Legends</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #080d15;
+  color: white;
+  font-family: Arial, sans-serif;
+  overflow: hidden;
+}
+header {
+  height: 65px;
+  padding: 12px 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #111a28;
+  border-bottom: 1px solid #29364a;
+}
+.logo { font-weight: 900; letter-spacing: 2px; }
+.logo span { color: #ff354d; }
+.hud {
+  display: flex;
+  gap: 24px;
+  font-size: 13px;
+  color: #aab8ca;
+}
+.hud strong { color: white; display: block; font-size: 19px; }
+main { position: relative; height: calc(100vh - 65px); }
+canvas { width: 100%; height: 100%; display: block; }
+.panel {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  background: #101a2bdc;
+  padding: 14px 18px;
+  border: 1px solid #35445a;
+  border-radius: 10px;
+  line-height: 1.8;
+  font-size: 13px;
+}
+.speed {
+  position: absolute;
+  bottom: 22px;
+  right: 22px;
+  background: #101a2beF;
+  border: 1px solid #35445a;
+  border-radius: 14px;
+  padding: 14px 24px;
+  text-align: center;
+}
+.speed strong { font-size: 42px; }
+.speed small { color: #9caec3; }
+#message {
+  position: absolute;
+  top: 45%;
+  width: 100%;
+  text-align: center;
+  font-weight: bold;
+  font-size: 22px;
+  pointer-events: none;
+  color: #fff;
+  text-shadow: 0 2px 8px black;
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">RACING <span>LEGENDS</span></div>
+  <div class="hud">
+    <div>LAP<strong id="lap">0 / 3</strong></div>
+    <div>TIME<strong id="time">00:00.000</strong></div>
+    <div>BEST<strong id="best">--:--.---</strong></div>
+  </div>
+</header>
+
+<main>
+  <canvas id="game"></canvas>
+
+  <div class="panel">
+    <b>FREE PRACTICE</b><br>
+    Circuit: Legends GP<br>
+    W / ↑ : Accelerate<br>
+    S / ↓ : Brake<br>
+    A / D : Steering<br>
+    SPACE : Handbrake
+  </div>
+
+  <div class="speed">
+    <strong id="speed">0</strong><br>
+    <small>KM/H</small>
+  </div>
+
+  <div id="message">PRESS W TO START</div>
+</main>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let W, H, scale = 1;
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  W = canvas.clientWidth;
+  H = canvas.clientHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  scale = Math.min(W / 1200, H / 760);
+}
+window.addEventListener("resize", resize);
+resize();
+
+const keys = {};
+window.addEventListener("keydown", e => {
+  keys[e.key.toLowerCase()] = true;
+  if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(e.key))
+    e.preventDefault();
+});
+window.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+
+const car = {
+  x: 520, y: 140, angle: 0,
+  speed: 0, vx: 0, vy: 0
+};
+
+const track = new Path2D();
+const tx = 160, ty = 140, tw = 880, th = 520, r = 180;
+
+track.moveTo(tx+r,ty);
+track.lineTo(tx+tw-r,ty);
+track.arcTo(tx+tw,ty,tx+tw,ty+r,r);
+track.lineTo(tx+tw,ty+th-r);
+track.arcTo(tx+tw,ty+th,tx+tw-r,ty+th,r);
+track.lineTo(tx+r,ty+th);
+track.arcTo(tx,ty+th,tx,ty+th-r,r);
+track.lineTo(tx,ty+r);
+track.arcTo(tx,ty,tx+r,ty,r);
+track.closePath();
+
+let lap = 0;
+let elapsed = 0;
+let lapStart = 0;
+let best = Infinity;
+let started = false;
+let previousX = car.x;
+
+function drawTrack() {
+  ctx.fillStyle = "#286044";
+  ctx.fillRect(0,0,1200,760);
+
+  ctx.lineWidth = 190;
+  ctx.strokeStyle = "#343c49";
+  ctx.lineJoin = "round";
+  ctx.stroke(track);
+
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "#d6dce2";
+  ctx.setLineDash([18,18]);
+  ctx.stroke(track);
+  ctx.setLineDash([]);
+
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = "#f3f3f3";
+  ctx.beginPath();
+  ctx.moveTo(360,55);
+  ctx.lineTo(360,225);
+  ctx.stroke();
+
+  // Start/finish check pattern
+  for (let i=0;i<8;i++) {
+    ctx.fillStyle = i%2 ? "#111" : "#fff";
+    ctx.fillRect(355,65+i*20,10,20);
+  }
+}
+
+function drawCar() {
+  ctx.save();
+  ctx.translate(car.x,car.y);
+  ctx.rotate(car.angle);
+
+  // Shadow
+  ctx.fillStyle = "#0007";
+  ctx.fillRect(-28,-11,60,27);
+
+  // Rear wing
+  ctx.fillStyle = "#151923";
+  ctx.fillRect(-27,-17,9,34);
+
+  // Main body
+  ctx.fillStyle = "#ed3049";
+  ctx.beginPath();
+  ctx.moveTo(35,0);
+  ctx.lineTo(14,-8);
+  ctx.lineTo(-20,-8);
+  ctx.lineTo(-28,-4);
+  ctx.lineTo(-28,4);
+  ctx.lineTo(-20,8);
+  ctx.lineTo(14,8);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cockpit
+  ctx.fillStyle = "#111827";
+  ctx.beginPath();
+  ctx.ellipse(2,0,10,5,0,0,Math.PI*2);
+  ctx.fill();
+
+  // Front wing
+  ctx.fillStyle = "#222936";
+  ctx.fillRect(27,-16,7,32);
+
+  // Wheels
+  ctx.fillStyle = "#090b0f";
+  ctx.fillRect(-19,-14,13,7);
+  ctx.fillRect(-19,7,13,7);
+  ctx.fillRect(17,-14,11,7);
+  ctx.fillRect(17,7,11,7);
+
+  ctx.restore();
+}
+
+function formatTime(ms) {
+  const m = Math.floor(ms/60000);
+  const s = Math.floor(ms/1000)%60;
+  const milli = Math.floor(ms%1000);
+  return String(m).padStart(2,"0")+":"+
+    String(s).padStart(2,"0")+"."+
+    String(milli).padStart(3,"0");
+}
+
+function update(dt) {
+  const accelerate = keys["w"] || keys["arrowup"];
+  const brake = keys["s"] || keys["arrowdown"];
+  const left = keys["a"] || keys["arrowleft"];
+  const right = keys["d"] || keys["arrowright"];
+  const handbrake = keys[" "];
+
+  if (accelerate || brake || left || right) {
+    started = true;
+    document.getElementById("message").style.display = "none";
+  }
+
+  if (accelerate) car.speed += 210*dt;
+  if (brake) car.speed -= 300*dt;
+
+  car.speed *= Math.pow(handbrake ? 0.975 : 0.993,dt*60);
+  car.speed = Math.max(-90,Math.min(310,car.speed));
+
+  const onTrack = ctx.isPointInStroke(track,car.x,car.y);
+  const grip = onTrack ? 1 : 0.48;
+
+  const steering = (right ? 1 : 0) - (left ? 1 : 0);
+  const steeringPower = Math.min(1,Math.abs(car.speed)/65);
+
+  car.angle += steering * steeringPower *
+    (handbrake ? 2.6 : 1.65) * grip * dt *
+    Math.sign(car.speed || 1);
+
+  const targetVX = Math.cos(car.angle)*car.speed;
+  const targetVY = Math.sin(car.angle)*car.speed;
+
+  const traction = handbrake ? 2 : 8;
+  car.vx += (targetVX-car.vx)*Math.min(1,traction*dt);
+  car.vy += (targetVY-car.vy)*Math.min(1,traction*dt);
+
+  if (!onTrack) car.speed *= Math.pow(0.94,dt*60);
+
+  car.x += car.vx*dt;
+  car.y += car.vy*dt;
+
+  car.x = Math.max(30,Math.min(1170,car.x));
+  car.y = Math.max(30,Math.min(730,car.y));
+
+  if (started) {
+    elapsed += dt*1000;
+
+    if (previousX < 360 && car.x >= 360 &&
+        car.y > 55 && car.y < 225 && car.speed > 20) {
+      const lapTime = elapsed-lapStart;
+      lap++;
+      lapStart = elapsed;
+
+      if (lapTime > 5000 && lapTime < best) best = lapTime;
+
+      if (lap >= 3) {
+        started = false;
+        document.getElementById("message").style.display = "block";
+        document.getElementById("message").textContent =
+          "RACE COMPLETE! RELOAD TO RACE AGAIN";
+      }
+    }
+  }
+
+  previousX = car.x;
+
+  document.getElementById("speed").textContent =
+    Math.round(Math.abs(car.speed)*0.9);
+  document.getElementById("lap").textContent = lap+" / 3";
+  document.getElementById("time").textContent = formatTime(elapsed);
+  document.getElementById("best").textContent =
+    best === Infinity ? "--:--.---" : formatTime(best);
+}
+
+let last = performance.now();
+
+function render(now) {
+  const dt = Math.min((now-last)/1000,0.04);
+  last = now;
+
+  ctx.clearRect(0,0,W,H);
+
+  ctx.save();
+  ctx.translate((W-1200*scale)/2,(H-760*scale)/2);
+  ctx.scale(scale,scale);
+
+  drawTrack();
+  if (started) update(dt);
+  drawCar();
+
+  ctx.restore();
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
